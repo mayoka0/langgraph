@@ -247,6 +247,26 @@ def test_tool_call_handle_deltas_queue_is_bounded():
     asyncio.run(_make())
 
 
+@pytest.mark.parametrize("delta_count", [1024, 1025])
+@pytest.mark.parametrize("failed", [False, True])
+async def test_tool_call_handle_closes_with_full_delta_queue(delta_count, failed):
+    handle = ToolCallHandle(tool_call_id="tc1", name="foo")
+    chunks = [f"chunk-{i}" for i in range(delta_count)]
+    for chunk in chunks:
+        handle._push_delta(chunk)
+
+    if failed:
+        handle._fail(RuntimeError("tool failed"))
+        with pytest.raises(RuntimeError, match="tool failed"):
+            await handle.output
+    else:
+        handle._finish({"ok": True})
+        assert await handle.output == {"ok": True}
+
+    async with asyncio.timeout(1):
+        assert [chunk async for chunk in handle.deltas] == chunks[:1024]
+
+
 def test_tool_call_handle_deltas_single_consumer_guard():
     """Accessing `handle.deltas` a second time must raise immediately.
 

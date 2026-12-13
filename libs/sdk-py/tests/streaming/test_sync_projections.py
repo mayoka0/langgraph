@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Generator
+from functools import partial
 from typing import Any, cast
 
 import httpx
@@ -534,6 +535,28 @@ def test_sync_tool_call_handle_deltas_queue_is_bounded():
 
     handle_custom = SyncToolCallHandle(tool_call_id="tc2", name="bar", max_queue_size=8)
     assert handle_custom._deltas.maxsize == 8
+
+
+@pytest.mark.parametrize("delta_count", [1024, 1025])
+@pytest.mark.parametrize("failed", [False, True])
+def test_sync_tool_call_handle_closes_with_full_delta_queue(
+    delta_count, failed, monkeypatch
+):
+    handle = SyncToolCallHandle(tool_call_id="tc1", name="foo")
+    chunks = [f"chunk-{i}" for i in range(delta_count)]
+    for chunk in chunks:
+        handle._push_delta(chunk)
+
+    if failed:
+        handle._fail(RuntimeError("tool failed"))
+        with pytest.raises(RuntimeError, match="tool failed"):
+            _ = handle.output
+    else:
+        handle._finish({"ok": True})
+        assert handle.output == {"ok": True}
+
+    monkeypatch.setattr(handle._deltas, "get", partial(handle._deltas.get, timeout=1))
+    assert list(handle.deltas) == chunks[:1024]
 
 
 # ---------------------------------------------------------------------------

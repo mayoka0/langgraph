@@ -1003,6 +1003,8 @@ class ToolCallHandle:
     def deltas(self) -> AsyncIterator[str]:
         """Stream tool output deltas emitted before the terminal event.
 
+        New deltas are dropped while the buffer is full.
+
         Raises:
             RuntimeError: if called more than once — the underlying queue is
                 single-consumer and cannot be fanned out safely.
@@ -1015,7 +1017,8 @@ class ToolCallHandle:
         return self._delta_iter()
 
     async def _delta_iter(self) -> AsyncGenerator[str, None]:
-        while True:
+        # A full queue may close without room for the end marker.
+        while not self.done or not self._deltas.empty():
             item = await self._deltas.get()
             if item is None:
                 return  # errors surface via output, not deltas
@@ -1024,7 +1027,11 @@ class ToolCallHandle:
     def _push_delta(self, delta: str) -> None:
         if self.done:
             return
-        self._deltas.put_nowait(delta)
+        self._enqueue_delta(delta)
+
+    def _enqueue_delta(self, delta: str | None) -> None:
+        with contextlib.suppress(asyncio.QueueFull):
+            self._deltas.put_nowait(delta)
 
     def _finish(self, output: Any) -> None:
         if self.done:
@@ -1032,7 +1039,7 @@ class ToolCallHandle:
         self.done = True
         if not self.output.done():
             self.output.set_result(output)
-        self._deltas.put_nowait(None)
+        self._enqueue_delta(None)
 
     def _fail(self, err: BaseException) -> None:
         if self.done:
@@ -1041,7 +1048,7 @@ class ToolCallHandle:
         self.error = err
         if not self.output.done():
             self.output.set_exception(err)
-        self._deltas.put_nowait(None)
+        self._enqueue_delta(None)
 
 
 class _ToolCallsProjection:

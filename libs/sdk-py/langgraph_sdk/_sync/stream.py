@@ -507,6 +507,8 @@ class SyncToolCallHandle:
     def deltas(self) -> Iterator[str]:
         """Iterate over tool output deltas emitted before the terminal event.
 
+        New deltas are dropped while the buffer is full.
+
         Raises:
             RuntimeError: if called more than once — the underlying queue is
                 single-consumer and cannot be fanned out safely.
@@ -519,7 +521,8 @@ class SyncToolCallHandle:
         return self._delta_iter()
 
     def _delta_iter(self) -> Iterator[str]:
-        while True:
+        # A full queue may close without room for the end marker.
+        while not self.done or not self._deltas.empty():
             item = self._deltas.get()
             if item is None:
                 return
@@ -528,14 +531,18 @@ class SyncToolCallHandle:
     def _push_delta(self, delta: str) -> None:
         if self.done:
             return
-        self._deltas.put_nowait(delta)
+        self._enqueue_delta(delta)
+
+    def _enqueue_delta(self, delta: str | None) -> None:
+        with contextlib.suppress(queue.Full):
+            self._deltas.put_nowait(delta)
 
     def _finish(self, output: Any) -> None:
         if self.done:
             return
         self.done = True
         self._result.set_result(output)
-        self._deltas.put_nowait(None)
+        self._enqueue_delta(None)
 
     def _fail(self, err: BaseException) -> None:
         if self.done:
@@ -543,7 +550,7 @@ class SyncToolCallHandle:
         self.done = True
         self.error = err
         self._result.set_exception(err)
-        self._deltas.put_nowait(None)
+        self._enqueue_delta(None)
 
 
 class _SyncToolCallsProjection:
