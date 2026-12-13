@@ -606,6 +606,31 @@ def test_sync_tool_calls_subscription_resolves_output_before_yield():
     assert outputs == [{"ok": True}]
 
 
+def test_sync_tool_calls_eof_fails_output_before_yield():
+    fake = SyncFakeServer()
+    fake.script(
+        [
+            lifecycle_started_event(seq=0),
+            tool_started_event(seq=1, tool_call_id="call-1", tool_name="search"),
+            lifecycle_completed_event(seq=2),
+        ]
+    )
+    fake.set_state({})
+    with httpx.Client(transport=fake.transport, base_url="http://test") as raw:
+        threads = SyncThreadsClient(SyncHttpClient(raw))
+        with threads.stream(thread_id="t-1", assistant_id="agent") as thread:
+            thread.run.start(input={})
+            calls = iter(thread.tool_calls)
+            call = next(calls)
+            assert call.done
+            with pytest.raises(
+                RuntimeError,
+                match=r"Tool call stream closed before terminal tool event\.",
+            ):
+                _ = call.output
+            assert list(calls) == []
+
+
 # ---------------------------------------------------------------------------
 # Regression: interleaved-concurrent tool calls must BOTH surface
 # ---------------------------------------------------------------------------

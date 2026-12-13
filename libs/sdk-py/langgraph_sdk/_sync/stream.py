@@ -582,10 +582,7 @@ class _SyncToolCallsProjection:
             while True:
                 item = sub.queue.get()
                 if item is None:
-                    # EOF: surface remaining handles (possibly incomplete) in start order.
-                    while pending:
-                        yield pending.pop(0)
-                    return
+                    break
                 for handle in decoder.feed(cast(dict[str, Any], item)):
                     self._thread._register_active_tool_call(handle)
                     registered.append(handle)
@@ -618,6 +615,9 @@ class _SyncToolCallsProjection:
             for handle in registered:
                 self._thread._unregister_active_tool_call(handle)
             self._thread._unregister_subscription(sub.id)
+
+        # Cleanup resolves unfinished outputs before these handles are yielded.
+        yield from pending
 
 
 class SyncScopedStreamHandle:
