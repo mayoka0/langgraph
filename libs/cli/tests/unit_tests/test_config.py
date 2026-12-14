@@ -363,6 +363,24 @@ def test_config_to_docker_allows_node_git_urls_without_http_userinfo(
     assert f"ADD . /deps/{tmp_path.name}" in docker
 
 
+def test_config_to_docker_uses_posix_workdir_for_node_workspace(tmp_path: pathlib.Path):
+    config_path = tmp_path / "apps" / "agent" / "langgraph.json"
+    config_path.parent.mkdir(parents=True)
+    (tmp_path / "package.json").write_text('{"name":"workspace"}\n')
+    config = validate_config(
+        {"node_version": "20", "graphs": {"agent": "./agent.js:graph"}}
+    )
+
+    with patch.object(
+        type(tmp_path),
+        "relative_to",
+        return_value=pathlib.PureWindowsPath("apps/agent"),
+    ):
+        docker, _ = config_to_docker(config_path, config, build_context=str(tmp_path))
+
+    assert f"WORKDIR /deps/{tmp_path.name}/apps/agent" in docker.splitlines()
+
+
 def test_config_to_docker_rejects_git_http_url_userinfo_in_node_workspace(
     tmp_path: pathlib.Path,
 ):
